@@ -12,7 +12,7 @@ It also logs which process Discord captures, the audio format, and how many pack
 | File | What it is |
 |---|---|
 | `clip-audio-fix.js` | The Sunbird plugin. Install it from a file. |
-| `native/clipaudio.dll` | The native half, which hooks the Windows audio capture calls. |
+| `dist/clipaudio.dll` | The native half, which hooks the Windows audio capture calls. |
 | `native/clipaudio.c`, `native/build.sh` | Source code and the build command (MinGW-w64). |
 
 ## Install
@@ -20,7 +20,7 @@ It also logs which process Discord captures, the audio format, and how many pack
 1. In Discord, go to **Settings → Sunbird → Plugins → + URL** and paste
    `https://github.com/SuperCater/clip-audio-fix/blob/main/clip-audio-fix.js`
    (or download that file and use **+ File**).
-2. Accept the native-library warning. The plugin reloads and downloads `clipaudio.dll` from this repo's [v0.1.0 release](https://github.com/SuperCater/clip-audio-fix/releases/tag/v0.1.0). Sunbird checks the file against the SHA-256 pinned in the plugin (`543abd7b…2aa79`) and refuses anything else.
+2. Accept the native-library warning. The plugin reloads and downloads `clipaudio.dll` from [`dist/clipaudio.dll`](dist/clipaudio.dll) in this repo. Sunbird checks the file against the SHA-256 pinned in the plugin (`543abd7b…2aa79`) and refuses anything else.
 3. Restart Roblox (or turn Clips off and on), play for a bit, and save a clip.
 4. Press **Show capture status**, or open the Sunbird console (Ctrl+Shift+X).
 
@@ -33,4 +33,4 @@ It also logs which process Discord captures, the audio format, and how many pack
 
 ## Rebuilding
 
-Run `native/build.sh` (needs `x86_64-w64-mingw32-gcc`). Then put the new SHA-256 it prints into `LIB_SHA256` in `clip-audio-fix.js`.
+Run `native/build.sh` (needs `x86_64-w64-mingw32-gcc`), copy the DLL to `dist/`, then put the new SHA-256 it prints into `LIB_SHA256` in `clip-audio-fix.js`.

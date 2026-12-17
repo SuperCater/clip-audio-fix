@@ -14,8 +14,8 @@ const settings = phoenix.settings.define({
     type: "text",
     title: "clipaudio.dll link",
     description:
-      "Where clipaudio.dll is downloaded from. The default is this repo's v0.1.0 release. Reload the plugin after changing it.",
-    default: "https://github.com/SuperCater/clip-audio-fix/releases/download/v0.1.0/clipaudio.dll",
+      "Where clipaudio.dll is downloaded from. The default is dist/clipaudio.dll in this repo. Reload the plugin after changing it.",
+    default: "https://raw.githubusercontent.com/SuperCater/clip-audio-fix/main/dist/clipaudio.dll",
   },
   redirectRoblox: {
     type: "switch",
