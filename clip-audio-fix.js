@@ -1,11 +1,13 @@
 // @description Tries to fix Discord Clips game audio on Windows: silent Roblox clips and crackly or poppy clip audio. Logs what it sees to the Sunbird console.
-// @version 0.1.0
+// @version 0.1.1
 // @author Cater
 // @platform windows-x86_64
 // @permissions native
 
 // SHA-256 of clipaudio.dll. Sunbird refuses any other file, so update this if you rebuild it.
 const LIB_SHA256 = "543abd7b62f1a99b660efea681322b6d426051e759cf7cc11a355bbf19a2aa79";
+
+const DEFAULT_URL = "https://raw.githubusercontent.com/SuperCater/clip-audio-fix/main/dist/clipaudio.dll";
 
 let lib = null;
 
@@ -15,7 +17,7 @@ const settings = phoenix.settings.define({
     title: "clipaudio.dll link",
     description:
       "Where clipaudio.dll is downloaded from. The default is dist/clipaudio.dll in this repo. Reload the plugin after changing it.",
-    default: "https://raw.githubusercontent.com/SuperCater/clip-audio-fix/main/dist/clipaudio.dll",
+    default: DEFAULT_URL,
   },
   redirectRoblox: {
     type: "switch",
@@ -94,7 +96,12 @@ function push() {
     return;
   }
   try {
-    lib = await phoenix.native.load(settings.libraryUrl, LIB_SHA256);
+    // Anything that isn't a link to a .dll (like the plugin's own link) falls back to the default.
+    const url = /^https:\/\/\S+\.dll(\?\S*)?$/i.test(settings.libraryUrl.trim())
+      ? settings.libraryUrl.trim()
+      : DEFAULT_URL;
+    if (url !== settings.libraryUrl.trim()) phoenix.log.warn(`"${settings.libraryUrl}" isn't a .dll link, using ${DEFAULT_URL}`);
+    lib = await phoenix.native.load(url, LIB_SHA256);
     push();
     phoenix.log.info("clipaudio.dll loaded; play a game and save a clip, then press Show capture status");
   } catch (err) {
