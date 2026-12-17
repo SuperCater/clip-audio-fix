@@ -1,11 +1,11 @@
 // @description Tries to fix Discord Clips game audio on Windows: silent Roblox clips and crackly or poppy clip audio. Logs what it sees to the Sunbird console.
-// @version 0.1.1
+// @version 0.1.2
 // @author Cater
 // @platform windows-x86_64
 // @permissions native
 
 // SHA-256 of clipaudio.dll. Sunbird refuses any other file, so update this if you rebuild it.
-const LIB_SHA256 = "543abd7b62f1a99b660efea681322b6d426051e759cf7cc11a355bbf19a2aa79";
+const LIB_SHA256 = "dd6b7185c7f39898de270b850f4805ddc4400f5a0b4699e7cc33fb67f4558173";
 
 const DEFAULT_URL = "https://raw.githubusercontent.com/SuperCater/clip-audio-fix/main/dist/clipaudio.dll";
 

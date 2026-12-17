@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#include <math.h>
 
 #define EXPORT __declspec(dllexport)
 
@@ -73,6 +74,86 @@ static volatile LONG g_packets, g_discontinuities, g_silent;
 static WCHAR g_last_target[128] = L"(none yet)";
 static WCHAR g_last_format[128] = L"(none yet)";
 static volatile LONG64 g_last_glitch_log;
+
+/* ---- Level meter: is the captured audio actually non-zero? ---- */
+static volatile LONG g_fmt_bits, g_fmt_float, g_fmt_channels; /* format of the latest loopback Initialize */
+static volatile LONG g_metered, g_zero_packets, g_peak_all;    /* peak on a 0..32768 scale */
+static volatile LONG g_win_metered, g_win_zero, g_win_peak;
+static volatile LONG64 g_last_level_log;
+static void logf_(uint32_t level, const char *fmt, ...);
+static void to_utf8(const WCHAR *in, char *out, int cap);
+
+static void atomic_max(volatile LONG *slot, LONG value) {
+   LONG cur = *slot;
+   while (value > cur) {
+      LONG seen = InterlockedCompareExchange(slot, value, cur);
+      if (seen == cur) break;
+      cur = seen;
+   }
+}
+
+static double dbfs(LONG peak) { return peak <= 0 ? -999.0 : 20.0 * log10((double)peak / 32768.0); }
+
+/* Peak of one packet on a 0..32768 scale, or -1 when the format isn't metered. */
+static LONG packet_peak(const BYTE *data, UINT32 frames) {
+   LONG bits = g_fmt_bits, channels = g_fmt_channels;
+   if (!data || !frames || channels <= 0 || channels > 16) return -1;
+   UINT32 n = frames * (UINT32)channels;
+   LONG peak = 0;
+   if (bits == 16) {
+      const int16_t *s = (const int16_t *)data;
+      for (UINT32 i = 0; i < n; i++) {
+         LONG v = s[i] < 0 ? -(LONG)s[i] : s[i];
+         if (v > peak) peak = v;
+      }
+   } else if (bits == 32 && g_fmt_float) {
+      const float *s = (const float *)data;
+      float m = 0.0f;
+      for (UINT32 i = 0; i < n; i++) {
+         float v = s[i] < 0 ? -s[i] : s[i];
+         if (v > m) m = v;
+      }
+      if (m > 1.0f) m = 1.0f;
+      peak = (LONG)(m * 32768.0f);
+   } else if (bits == 32) {
+      const int32_t *s = (const int32_t *)data;
+      for (UINT32 i = 0; i < n; i++) {
+         int64_t v = s[i] < 0 ? -(int64_t)s[i] : s[i];
+         LONG v16 = (LONG)(v >> 16);
+         if (v16 > peak) peak = v16;
+      }
+   } else {
+      return -1;
+   }
+   return peak;
+}
+
+static void meter(const BYTE *data, UINT32 frames, DWORD flags) {
+   LONG peak = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0 : packet_peak(data, frames);
+   if (peak < 0) return;
+   InterlockedIncrement(&g_metered);
+   InterlockedIncrement(&g_win_metered);
+   if (peak == 0) {
+      InterlockedIncrement(&g_zero_packets);
+      InterlockedIncrement(&g_win_zero);
+   }
+   atomic_max(&g_peak_all, peak);
+   atomic_max(&g_win_peak, peak);
+
+   LONG64 now = (LONG64)GetTickCount64();
+   LONG64 last = g_last_level_log;
+   if (now - last > 30000 && InterlockedCompareExchange64(&g_last_level_log, now, last) == last && last != 0) {
+      LONG m = InterlockedExchange(&g_win_metered, 0);
+      LONG z = InterlockedExchange(&g_win_zero, 0);
+      LONG p = InterlockedExchange(&g_win_peak, 0);
+      char t8[256];
+      to_utf8(g_last_target, t8, sizeof t8);
+      logf_(LOG_INFO, "last 30 s of %s: loudest %.1f dBFS, %ld%% of %ld packets all-zero", t8, dbfs(p),
+            m ? (long)((LONGLONG)z * 100 / m) : 0L, (long)m);
+   } else if (last == 0) {
+      InterlockedCompareExchange64(&g_last_level_log, now, 0);
+   }
+}
 
 /* ---- Tracked COM instances ---- */
 #define MAX_TRACKED 32
@@ -238,6 +319,7 @@ static HRESULT STDMETHODCALLTYPE getbuffer_detour(IAudioCaptureClient *self, BYT
    if (hr == S_OK && g_active && flags && tracked(g_captures, self)) {
       InterlockedIncrement(&g_packets);
       if (*flags & AUDCLNT_BUFFERFLAGS_SILENT) InterlockedIncrement(&g_silent);
+      if (data && frames) meter(*data, *frames, *flags);
       if (*flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
          LONG total = InterlockedIncrement(&g_discontinuities);
          LONG64 now = (LONG64)GetTickCount64();
@@ -305,6 +387,15 @@ static HRESULT STDMETHODCALLTYPE init_detour(IAudioClient *self, AUDCLNT_SHAREMO
    if (fmt) {
       swprintf(g_last_format, ARRAYSIZE(g_last_format), L"%lu Hz, %u ch, %u-bit, tag 0x%x", (unsigned long)fmt->nSamplesPerSec,
                fmt->nChannels, fmt->wBitsPerSample, fmt->wFormatTag);
+      BOOL is_float = fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+      if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt->cbSize >= 22) {
+         /* SubFormat GUID's first DWORD: 1 = PCM, 3 = IEEE float. */
+         const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)fmt;
+         is_float = ext->SubFormat.Data1 == 3;
+      }
+      InterlockedExchange(&g_fmt_channels, fmt->nChannels);
+      InterlockedExchange(&g_fmt_float, is_float);
+      InterlockedExchange(&g_fmt_bits, fmt->wBitsPerSample);
    }
    char f8[160];
    to_utf8(g_last_format, f8, sizeof f8);
@@ -548,9 +639,12 @@ EXPORT void clip_status(const uint8_t *arg, size_t len, Reply reply, void *slot)
    LONG packets = g_packets, silent = g_silent;
    int n = snprintf(out, sizeof out,
                     "Captures: %ld (redirected %ld). Last target: %s. Format: %s. "
-                    "Tuned inits: %ld/%ld (fell back %ld). Packets: %ld, silent: %ld%%, dropped: %ld.",
+                    "Tuned inits: %ld/%ld (fell back %ld). Packets: %ld, dropped: %ld. "
+                    "Level: %ld%% of packets all-zero, loudest %.1f dBFS since load.",
                     g_activations, g_redirected, target, format, g_inits_changed, g_inits, g_init_fallbacks, packets,
-                    packets ? (long)(silent * 100 / packets) : 0L, g_discontinuities);
+                    g_discontinuities, g_metered ? (long)((LONGLONG)g_zero_packets * 100 / g_metered) : 0L,
+                    dbfs(g_peak_all));
+   (void)silent;
    if (n < 0) n = 0;
    if ((size_t)n >= sizeof out) n = (int)sizeof out - 1;
    if (reply) reply(slot, (const uint8_t *)out, (size_t)n);
